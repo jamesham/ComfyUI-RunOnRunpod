@@ -20,13 +20,12 @@ It never prints API keys, provider-token values, or endpoint
 environment values. It does print the temporary session, volume, and endpoint
 IDs so the operator can inspect them.
 
-This harness exercises the CPU staging data plane without using RunPod S3. It
-does not yet prove that a full CPU-managed creative session is S3-free: normal
-plugin input transfer, local-model fallback, readiness records, output
-retrieval, and cleanup still use the legacy S3 path. The architecture requires
-those CPU-mode dependencies to be removed before CPU-managed staging is
-considered complete; that future change must leave GPU-only S3 behavior
-unchanged.
+This harness exercises the CPU model-download data plane without using RunPod
+S3. The plugin's CPU mode also uses the CPU artifact protocol for workflow
+inputs, local-model fallback, output retrieval, and cleanup; its GPU-only mode
+retains the legacy S3 path. This harness does not itself invoke a GPU endpoint
+or exercise those artifact operations, so a full CPU-managed ComfyUI workflow
+remains the required live end-to-end validation.
 
 ## Preconditions
 

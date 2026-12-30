@@ -1,8 +1,9 @@
 # Selectable CPU staging and disposable creative sessions
 
-Status: proposed architecture with initial local safeguards implemented. CPU
-staging is an opt-in mode; GPU-only staging remains a supported compatibility
-mode and no CPU staging deployment is implied by this document.
+Status: implemented CPU-managed staging architecture with hermetic coverage;
+the current CPU worker protocol and complete ComfyUI workflow still require
+live RunPod validation. CPU staging is opt-in and GPU-only staging remains the
+supported compatibility mode.
 
 Prepared: 2026-09-10.
 
@@ -21,8 +22,8 @@ Also implemented: a versioned, pure model resource-plan compiler records each
 supported workflow model target and its node/input bindings. The submit path
 uses that plan to reject unsafe, ambiguous, or unresolved missing requirements
 before any GPU version or node-capability action. It retains the legacy source
-fetch/upload executor after a plan is complete; replacement with CPU Serverless
-staging remains planned.
+fetch/upload executor for GPU-only mode, alongside the implemented CPU
+Serverless staging executor.
 
 Implemented next: local files are materialized as SHA-256 plus byte size, and
 remote workflow metadata must provide the same immutable identity. A model is
@@ -34,41 +35,42 @@ both expected hash and size and emits the receipt only after completion. This
 is a transitional executor, not the future CPU Serverless stager; its protocol
 is version 2 and requires rebuilding the worker image.
 
-Implemented next: `cpu_staging_contract.py` defines CPU staging protocol v1,
+Implemented: `cpu_staging_contract.py` defines CPU staging protocol v1,
 strict request/result validation, target confinement, exact identities, volume
 binding, and a RunPod-authenticated request contract. `worker-cpu/` is a thin
 CPU-only Serverless image that validates the request before downloading or
 writing. `cpu_stager_client.py` is wired as an opt-in replacement for the
 legacy GPU fetch action only when a matching coordinator-prepared request is
-present. No CPU endpoint is deployed or enabled by browser settings, and no
-live RunPod operation has been performed.
+present. The CPU endpoint is created only after the user starts a managed
+session from browser settings; the smoke harness is the first live validation
+step for a newly built worker image.
 
-Implemented next: `coordinator/` persists atomically versioned recipes,
+Implemented: `coordinator/` persists atomically versioned recipes,
 session bindings, preparation intent, and validated CPU completion records.
 It saves the exact validated request before it is submitted through the
 RunPod-authenticated HTTPS job API. With `managedSessionId`, the route obtains
 the CPU endpoint and prepared request from this local state instead of browser
-settings. Lifecycle
-adapter calls that create, attach, or delete RunPod resources remain unimplemented.
+settings. Its lifecycle adapter is invoked by the browser-managed session
+routes to create, attach, recover, and delete the recorded RunPod resources.
 
-Implemented next: the coordinator has a versioned managed-profile schema and
+Implemented: the coordinator has a versioned managed-profile schema and
 a provider-neutral lifecycle service. It journals create/delete intent before
 every provider operation, records exact returned bindings, uses recovery hooks,
 and closes CPU endpoints before volumes. Its fake-provider tests cover partial
 provisioning and resumable closure.
 
-Implemented next: `coordinator/runpod_adapter.py` is a guarded RunPod REST
+Implemented: `coordinator/runpod_adapter.py` is a guarded RunPod REST
 implementation. It creates a per-session volume, then a CPU endpoint attached
 to that exact volume, using the user-supplied profile's template ID and min/max workers of
 zero/one. It verifies the provider responses, records a resource ID plus
 ownership name, re-observes that evidence on recovery, and refuses deletion if
 the evidence no longer matches. Name-only reuse after an uncertain create is
-deliberately rejected for manual reconciliation. Mutations default to disabled,
-the adapter is not yet constructed by routes or browser settings, and its tests
-use a fake HTTP transport only; no live RunPod operation is enabled by this
-increment.
+deliberately rejected for manual reconciliation. The adapter is constructed by
+the browser-managed session routes only after the current request supplies a
+RunPod API key. Its tests use a fake HTTP transport; each newly published image
+and protocol pairing still needs explicit live validation.
 
-Implemented next: browser-managed lifecycle actions use the RunPod API key,
+Implemented: browser-managed lifecycle actions use the RunPod API key,
 profile JSON, and optional coordinator-state folder supplied in
 the plugin settings. The profile supplies the CPU template ID, but credentials
 inside it must be RunPod stored-secret references rather than literal values.
@@ -76,13 +78,13 @@ No lifecycle environment-variable gate or operator CLI is used. `end`
 requires an explicit `--outputs-retrieved`-equivalent UI acknowledgement until
 durable output retrieval records can enforce that condition automatically.
 
-Implemented next: the existing plugin settings now expose `Model staging mode`.
+Implemented: the existing plugin settings expose `Model staging mode`.
 The default `gpu` value keeps the main-branch-compatible GPU fetch path even if
 stale CPU fields are present. Selecting `cpu` requires a matching prepared CPU
 staging request and fails closed rather than falling back to GPU downloads.
 Hermetic tests cover both executor choices and invalid mode rejection.
 
-Implemented next: `integration/runpod_cpu_stager_smoke.py` is an explicitly
+Implemented: `integration/runpod_cpu_stager_smoke.py` is an explicitly
 opt-in live harness (`--live`) for the CPU path. It uses the coordinator,
 lifecycle adapter, secret-reference endpoint environment mapping, prepared
 request, CPU client, and cleanup flow to create one temporary volume/CPU
@@ -91,7 +93,7 @@ endpoint, stage one pinned download, and delete the exact recorded resources.
 cleanup. It is never run by ordinary test discovery and has not been run
 against a live account here.
 
-Implemented next: CPU-managed submission now has an authenticated artifact
+Implemented: CPU-managed submission has an authenticated artifact
 boundary over the RunPod Serverless job API. Bounded chunks can
 install local models and workflow inputs under the session volume, retrieve
 outputs, and perform per-job cleanup without an S3 client, bucket, or S3
@@ -106,7 +108,7 @@ before creation so a lost response can reconcile the same durable resource
 intent. This established the boundary used by the following lifecycle
 increment.
 
-Implemented next: after CPU artifacts are successfully staged, the lifecycle
+Implemented: after CPU artifacts are successfully staged, the lifecycle
 service creates a queue-based, scale-to-zero GPU endpoint from explicit
 user-selected image, pool, count, disk, timeout, and environment policy. It
 attaches the exact recorded session volume, verifies the effective RunPod v2
@@ -319,14 +321,13 @@ worker images. The plugin must treat values received from browser settings as
 request-scoped secrets, redact them from exceptions, and discard them when the
 request/background job no longer needs them.
 
-Those S3 credentials remain part of the compatible GPU-only path. They are a
-transitional CPU-mode implementation detail, not a completion requirement for
-CPU-managed staging. Before CPU mode is declared complete, replace its S3
-operations with a transport-neutral authenticated HTTPS artifact boundary for
-inputs, local-model fallback, readiness evidence, output retrieval, and
-cleanup. CPU mode must not require any S3 endpoint, bucket, or S3 credential
-from the user or the selected RunPod data center. Do not change the GPU-only
-mode's S3 settings, credential handling, or data path as part of that work.
+Those S3 credentials are used only by the compatible GPU-only path. CPU-managed
+submission uses the RunPod-authenticated HTTPS artifact boundary for workflow
+inputs, local-model fallback, output retrieval, and cleanup; it does not open
+an S3 client or require an S3 bucket, endpoint, or credential. The CPU-mode
+artifact boundary is covered hermetically but needs a complete live workflow
+test. Do not change the GPU-only mode's S3 settings, credential handling, or
+data path as part of CPU-mode work.
 
 Hugging Face and CivitAI credentials follow a stronger worker-delivery rule:
 
@@ -797,12 +798,13 @@ install overhead, and reserve. Keep donor runtime capacity checks even after
 planning. Account for copy overhead if incoming-to-final atomic rename does not
 work on the actual mount. Serial transfers limit concurrent temporary demand.
 
-The donor defaults include a five-minute request authorization lifetime and a
-four-hour transfer operation deadline. Neither is RunPod queue TTL or endpoint
-execution timeout. Define/test all four, including cold starts and long queues.
-Sign near submission. Expired requests require reconciliation and fresh
-authorization, not disabled verification. Use fresh identities where the current
-contract requires them and rely on verified file reuse.
+The CPU staging and artifact clients enforce their own bounded polling
+deadlines; neither is RunPod queue TTL or endpoint execution timeout. Define
+and test all relevant deadlines, including cold starts and long queues. The
+current CPU contract is authorized by the RunPod job API and validates strict
+request identity and volume binding; it does not add a request signature. Use
+fresh identities where the current contract requires them and rely on verified
+file reuse.
 
 The donor resumes partials within bounded built-in transport retries; durable
 byte-range resume after arbitrary worker death is not established. Do not promise
@@ -814,16 +816,18 @@ raising concurrency. S3 uploads do not participate in those locks and therefore
 write unique incoming paths only. GPU model paths are read-only by application
 convention; this does not sandbox a hostile writer sharing the volume.
 
-## 13. Proposed implementation structure
+## 13. Current implementation structure
 
-These future modules do not yet exist:
-
-| Location | Purpose |
+| Location | Current responsibility |
 | --- | --- |
-| `backend/session_client.py` | Coordinator API, managed profiles, frontend event translation. |
-| `schemas/` | Recipe/session/readiness and upload-install contracts. |
-| `tests/` | Hermetic adapters, workflows, lifecycle, frontend contract fixtures. |
-| Shared core dependency | One maintained donor implementation. |
+| `routes.py` | ComfyUI facade, selectable staging orchestration, managed-session routes, and GPU-only compatibility path. |
+| `coordinator/` | Durable recipes/session records, managed profiles, lifecycle service, and RunPod lifecycle adapter. |
+| `cpu_staging_contract.py`, `cpu_artifact_contract.py` | Versioned request/result validation for CPU downloads and bounded artifact transfer. |
+| `cpu_stager_client.py`, `cpu_artifact_client.py`, `worker-cpu/` | RunPod HTTPS clients and the matching CPU Serverless worker image. |
+| `tests/` | Hermetic contract, worker, lifecycle, route, and smoke-harness coverage. |
+
+Future extraction may move orchestration from `routes.py` into a dedicated
+backend client/core once the live workflow has stabilized.
 
 Retain `routes.py` as the frontend facade while extracting testable orchestration.
 Keep ComfyUI server globals out of the core. Version CPU and GPU protocols
@@ -849,8 +853,9 @@ tested RunPod REST lifecycle adapter are implemented. Guarded browser routes
 wire that adapter using request-scoped UI configuration and no environment
 variables. The UI/backend staging-mode contract is implemented
 with GPU compatibility as its default. Managed GPU endpoint provisioning after
-successful CPU staging is implemented. Durable upload/output ledgers,
-automatic recipe capture/restoration, and a deployed CPU endpoint remain
+successful CPU staging, bounded artifact transfer for local models/inputs/
+outputs, and session cleanup are implemented. Automatic recipe
+capture/restoration, richer durable output records, and live validation remain
 outstanding.
 
 Acceptance: hermetic tests prove that CPU mode makes no GPU `/run` request with
@@ -860,23 +865,22 @@ and legacy mode remain functional.
 
 ### Milestone 2: CPU staging on explicitly configured resources
 
-- Persist the already user-visible `GPU only` / `CPU managed staging` choice
-  with the session/run.
-- Build the CPU wrapper/image and configure provider secrets through RunPod's
-  supported secure-secret/environment mechanism.
-- Add progress, deployment binding, receipts, and upload installation.
-- Connect preparation to the separate CPU endpoint.
-- Validate GPU mounts and disable managed GPU fetching.
-- Implement CPU cancellation and durable job recovery.
-- Define and implement the CPU-mode S3-free artifact-transfer boundary. It
-  must carry inputs, local-model fallback payloads, receipts, outputs, and
-  cleanup/retrieval records without a RunPod-S3 or generic S3 dependency;
-  retain the current S3 implementation untouched for GPU-only mode.
+Implemented in code:
 
-Acceptance: fake-client integration covers provider staging, reuse, upload
-fallback, corruption, duplicate submissions, cancellation, and rejection of
-provider-token job payloads. An explicitly authorized live test demonstrates
-CPU writes visible before GPU inference. CPU-mode GPU workers have no
+- The `GPU only` / `CPU managed staging` choice is persisted with the run.
+- The CPU image, stored-secret provider environment mapping, progress,
+  deployment binding, and provider download path are implemented.
+- CPU preparation is connected to the session-owned endpoint, GPU mount binding
+  is validated, and CPU mode does not invoke managed GPU fetching.
+- The CPU-mode S3-free artifact-transfer boundary handles inputs, local-model
+  fallback payloads, outputs, and cleanup/retrieval. GPU-only retains S3.
+
+Remaining: CPU-stage cancellation and durable recovery across a lost ComfyUI
+process, plus live validation of every operation against a real volume.
+
+Acceptance: hermetic coverage verifies provider staging, upload fallback, and
+the artifact boundary. An explicitly authorized live test must demonstrate CPU
+writes visible before GPU inference. CPU-mode GPU workers have no
 model-provider credentials; GPU-only workers receive only the user-selected
 RunPod-injected provider secrets. CPU mode has no S3 settings or credentials
 and succeeds in a data center without RunPod S3 support; GPU-only mode retains
@@ -884,11 +888,13 @@ its existing S3-backed behavior.
 
 ### Milestone 3: Recipes and managed lifecycle
 
-- Implement the RunPod adapter with exact ownership evidence.
-- Add operation journaling and connect atomic state persistence.
-- Accept request-scoped user-plugin lifecycle configuration and synchronize it
-  with the existing settings UI, without environment-variable authority.
-- Reconstruct fresh resources from recipes without manual resource-ID edits.
+Implemented in code: the RunPod adapter validates exact ownership evidence,
+the coordinator journals lifecycle intent atomically, and the request-scoped
+plugin configuration starts, recovers, and ends managed sessions without
+environment-variable authority.
+
+Remaining: reconstruct fresh resources from a captured recipe without manual
+resource-ID edits.
 
 Progress: guarded browser start/status/recover/end operations now create and
 delete the recorded volume and CPU endpoint, synchronize the opaque session ID,
@@ -900,8 +906,8 @@ capture/restoration is not yet connected.
 
 Acceptance: tests cover uncertain creates, crashes between remote writes and
 local recording, stale coordinators, partial cleanup, and fresh session IDs.
-Live apply remains disabled until contract review and specific validation
-authorization.
+Live apply is available only through the user-authorized plugin UI; each real
+test must explicitly opt in to the billable resources it creates.
 
 ### Milestone 4: Verified outputs and complete closure
 

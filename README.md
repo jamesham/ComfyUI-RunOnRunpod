@@ -2,10 +2,9 @@
 
 A ComfyUI plugin that lets you run workflows on [RunPod Serverless](https://www.runpod.io/product/serverless). Adds a sidebar panel to the UI that submits workflows to your RunPod endpoint and tracks job progress.
 
-For the proposed CPU model staging and disposable creative-session design, see
-the [architecture plan](docs/cpu-staging-session-architecture.md). This is a future
-implementation plan; the setup and behavior documented below describe the current
-plugin.
+For the CPU model staging and disposable creative-session design, including its
+implemented components and remaining live-validation work, see the
+[architecture plan](docs/cpu-staging-session-architecture.md).
 
 Current staging safeguard: before contacting a GPU worker, the plugin compiles
 the workflow's supported model references into a safe, deterministic plan. A
@@ -24,11 +23,14 @@ inspect, recover, and end a managed session from the user's RunPod settings.
 The RunPod API key is handed to the backend only with the request and is not
 written into coordinator records.
 
-The repository now also contains a separate [`worker-cpu/`](worker-cpu/) image,
-model-staging contract and artifact-transfer contract for the CPU
-Serverless endpoint. It is not deployed or enabled by default; ordinary
-submissions keep their current GPU worker behavior until a session coordinator
-provides a matching request.
+The repository also contains a separate [`worker-cpu/`](worker-cpu/) image,
+model-staging contract, and artifact-transfer contract for the CPU Serverless
+endpoint. CPU mode is not enabled by default: ordinary submissions retain their
+GPU worker behavior until the user starts a managed session from the plugin.
+The current CPU worker image must be rebuilt and selected in the CPU template
+whenever its protocol changes; see the
+[live CPU-stager smoke test](docs/runpod-cpu-stager-smoke-test.md) before using
+it for a creative session.
 
 `coordinator/` provides the local durable record core for recipes and managed
 sessions, plus a RunPod REST lifecycle adapter. The adapter targets
